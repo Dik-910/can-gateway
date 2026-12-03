@@ -47,9 +47,7 @@ IoT 网关追求吞吐，线程池排队无所谓；车载网关要的是**确�
 
 单元测试 286 项：frame_queue 36 / route_table 36 / diag_router 27 / diag_timeout 83 /
 config 25 / rate_limiter 22 / aggregator 30 / channel_reconnect 27。
-
-断言总数以各套输出的 `Result: N passed` 行求和为准。aggregator 只打印汇总行，
-不逐条打印 `[PASS]`，因此按 `[PASS]` 行统计会得到 256（286 − 30）。
+计数以各套输出的 `Result: N passed` 行为准；aggregator 只打印汇总行。
 
 ## 诊断路由
 
@@ -84,7 +82,7 @@ P2 超时后整条请求重来。
 | 150 ms 到期且未重传过 | 原样重发一次，计 `retry` |
 | 重传后仍无响应 | 计 `timeout` 并释放，由 tester 自己决定是否重发 |
 
-几个刻意的取舍：
+四个取舍：
 
 - **窗口取 150 ms，不是 UDS 的 P2 = 50 ms。** P2 是节点自身的响应时间指标，
   不含报文往返与节点侧排队。窗口比 P2 宽一档才有意义；再宽就会晚于 tester
@@ -105,7 +103,7 @@ P2 超时后整条请求重来。
 sudo ./tools/diag_timeout_check.py   # 需要 vcan0/vcan1 与 root
 ```
 
-这个脚本只收发帧、不改接口状态，不需要 CAP_NET_ADMIN。
+该脚本只收发帧、不改接口状态，不需要 CAP_NET_ADMIN。
 
 ## 速率限制
 
@@ -199,8 +197,7 @@ stats: forwarded=360 (diag 0) no_route=0 rate_limited=0 send_failed=0 rewrite_fa
 
 ## MQTT 上行
 
-网关把总线上的数据上报到 MQTT。这一步最容易做错的地方不是「能不能发」，
-而是**发多少**。
+网关把总线上的数据上报到 MQTT。这里的核心问题不是能否发送，而是发送频率。
 
 ### 为什么必须聚合
 
@@ -279,7 +276,7 @@ make uplink-check
 
 | 断言 | 为什么重要 |
 |---|---|
-| `periodic id aggregated, not per-frame` | 0x180 发 50 帧只应产生 1 条消息。逐帧上报也能「收到消息」，但那是灾难 |
+| `periodic id aggregated, not per-frame` | 0x180 发 50 帧只应产生 1 条消息；逐帧上报会使消息量放大 50 倍 |
 | `frame count covers the window` | 消息里的 `n` 要对得上窗口内实际帧数 |
 | `payload changes detected` | 变化的值必须被捕捉到，否则聚合就成了丢数据 |
 
@@ -318,7 +315,7 @@ make reconnect-check # 接口掉线自愈（需要 root + vcan0/vcan1）
 make diag-check     # 诊断超时与重传（需要 root + vcan0/vcan1）
 ```
 
-`make system-check` 验证的不只是「都能跑」，而是三个仓库合起来成立：
+`make system-check` 验证三个仓库的联合行为：
 
 | 断言 | 证明什么 |
 |---|---|
