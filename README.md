@@ -309,6 +309,7 @@ python3 can-node/tools/udsoncan_interop.py
 
 ```bash
 make test           # 单元测试，不依赖 CAN 接口
+make sanitize       # ASan + UBSan 构建并运行测试
 make uplink-check   # MQTT 上行端到端（需要 vcan + broker）
 make system-check   # 跨仓库：can-node -> 本网关 -> MQTT（需要 ../can-node 已编译）
 make reconnect-check # 接口掉线自愈（需要 root + vcan0/vcan1）

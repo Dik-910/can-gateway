@@ -1,7 +1,10 @@
 CC      ?= gcc
 # PATH 上的 python3 可能是缺标准库的托管运行时，显式给默认值
 PYTHON  ?= /usr/bin/python3
-CFLAGS  += -std=c99 -Wall -Wextra -I. -Isrc/util -Isrc/channel -Isrc/route -Isrc/diag -Isrc/uplink -Ithirdparty
+# CFLAGS 只放编译选项，头文件路径单独一个变量。
+# 命令行覆盖 CFLAGS（严格重编译、sanitizer 构建）时，include 不会跟着丢。
+CFLAGS  ?= -std=c99 -Wall -Wextra
+INC     := -I. -Isrc/util -Isrc/channel -Isrc/route -Isrc/diag -Isrc/uplink -Ithirdparty
 LDLIBS  += -lpthread
 
 # MQTT 宏放在 CPPFLAGS：命令行传 CFLAGS=... 时不会覆盖掉，
@@ -12,7 +15,7 @@ CPPFLAGS += -DGW_HAVE_MQTT
 LDLIBS   += -lpaho-mqtt3c
 endif
 
-.PHONY: all test clean
+.PHONY: all test clean sanitize
 
 all: gateway test
 
@@ -26,35 +29,35 @@ test: $(TESTS)
 	@for t in $(TESTS); do echo "=== $$t ==="; ./$$t || exit 1; done
 
 test/channel_reconnect_test: test/channel_reconnect_test.c src/channel/can_channel.c thirdparty/log/log.c
-	$(CC) $(CFLAGS) $^ -o $@
+	$(CC) $(CFLAGS) $(INC) $^ -o $@
 
 test/frame_queue_test: test/frame_queue_test.c src/util/frame_queue.c
-	$(CC) $(CFLAGS) $^ -o $@
+	$(CC) $(CFLAGS) $(INC) $^ -o $@
 
 test/route_table_test: test/route_table_test.c src/route/route_table.c thirdparty/log/log.c
-	$(CC) $(CFLAGS) $^ -o $@
+	$(CC) $(CFLAGS) $(INC) $^ -o $@
 
 # 网关可执行文件
 UPLINK_SRC := src/uplink/uplink.c src/uplink/aggregator.c
 
 gateway: src/app/gateway_main.c src/route/route_engine.c src/route/route_table.c src/route/rate_limiter.c src/diag/diag_router.c \
          src/channel/can_channel.c src/util/frame_queue.c src/util/config.c $(UPLINK_SRC) thirdparty/log/log.c
-	$(CC) $(CPPFLAGS) $(CFLAGS) $^ -o $@ $(LDLIBS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(INC) $^ -o $@ $(LDLIBS)
 
 test/aggregator_test: test/aggregator_test.c src/uplink/aggregator.c
-	$(CC) $(CPPFLAGS) $(CFLAGS) $^ -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(INC) $^ -o $@
 
 test/diag_router_test: test/diag_router_test.c src/diag/diag_router.c thirdparty/log/log.c
-	$(CC) $(CFLAGS) $^ -o $@
+	$(CC) $(CFLAGS) $(INC) $^ -o $@
 
 test/diag_timeout_test: test/diag_timeout_test.c src/diag/diag_router.c thirdparty/log/log.c
-	$(CC) $(CFLAGS) $^ -o $@
+	$(CC) $(CFLAGS) $(INC) $^ -o $@
 
 test/config_test: test/config_test.c src/util/config.c thirdparty/log/log.c
-	$(CC) $(CFLAGS) $^ -o $@
+	$(CC) $(CFLAGS) $(INC) $^ -o $@
 
 test/rate_limiter_test: test/rate_limiter_test.c src/route/rate_limiter.c thirdparty/log/log.c
-	$(CC) $(CFLAGS) $^ -o $@
+	$(CC) $(CFLAGS) $(INC) $^ -o $@
 
 # 掉线自愈：需要 root 与 vcan0/vcan1
 .PHONY: reconnect-check
@@ -89,6 +92,11 @@ system-check: gateway
 	@if [ -z "$(HAVE_MQTT)" ]; then \
 	  echo "SKIP: Paho C not found (install libpaho-mqtt-dev)"; exit 0; fi
 	$(PYTHON) tools/system_check.py $(SYS_ARGS)
+
+# AddressSanitizer + UBSan 构建并运行单测
+sanitize:
+	$(MAKE) clean
+	$(MAKE) CFLAGS="-std=c99 -Wall -Wextra -fsanitize=address,undefined -fno-omit-frame-pointer -g" test
 
 clean:
 	$(RM) $(TESTS) gateway

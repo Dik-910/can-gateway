@@ -27,11 +27,14 @@ jobs:
       - name: Run unit tests
         run: make test
 
+      - name: Sanitizer build (ASan + UBSan)
+        run: make sanitize
+
       # 单元测试全过但编译器有警告，说明有隐患被忽略了，所以再严格编一遍
       - name: Build with warnings as errors
         run: |
           make clean
-          make CFLAGS="-std=c99 -Wall -Wextra -Werror -I. -Isrc/util -Isrc/channel -Isrc/route -Isrc/diag -Isrc/uplink -Ithirdparty"
+          make CFLAGS="-std=c99 -Wall -Wextra -Werror"
 
       - name: Setup vcan and broker
         run: |
