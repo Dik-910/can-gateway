@@ -342,11 +342,11 @@ Phase C: diagnostic burst + uplink
   PASS  every 0x180 payload decodes
 
 --- 阶段 2/2：can-studio 落库 12s ---
-2 条消息 / 137 帧 / 2 个 ID
+18 条消息 / 723 帧 / 2 个 ID
 
 === 结果 ===
   PASS  跨仓库功能     system_check.py
-  PASS  上位机落库     2 条消息 / 137 帧 / 2 个 ID
+  PASS  上位机落库     18 条消息 / 723 帧 / 2 个 ID
 
 全链路通过
 ```
