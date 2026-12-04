@@ -173,7 +173,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--node-bin", default=None, help="can-node 的 node（默认自动查找）")
     ap.add_argument("--gateway", default=None, help="网关可执行文件（默认 ./gateway）")
-    ap.add_argument("--config", default="examples/gateway.conf")
+    ap.add_argument("--config", default="examples/system.conf",
+                    help="网关配置；默认用联调配置（force=2，0x181 也会周期上报）")
     ap.add_argument("--studio-dir", default=None, help="can-studio 仓库路径（默认自动查找）")
     ap.add_argument("--node-if", default="vcan1")
     ap.add_argument("--tester-if", default="vcan0")
