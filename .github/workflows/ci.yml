@@ -104,3 +104,16 @@ jobs:
           # 协议一致性：上报的帧能被 can-node 的 DBC 解开
           grep -q "every 0x180 payload decodes" /tmp/sys.log
           echo "cross-repo integration verified"
+
+      # 全链路一条命令：节点 -> 网关 -> MQTT -> 上位机落库。
+      # 这里跳过阶段 1（上面刚做过），只验证新增的落库环节。
+      - name: Full chain with can-studio
+        run: |
+          git clone --depth 1 https://github.com/Dik-910/can-studio.git can-studio
+          python3 -m pip install --quiet paho-mqtt
+
+          make demo DEMO_ARGS="--node-bin can-node/node --studio-dir can-studio --skip-system" | tee /tmp/demo.log
+
+          grep -q "全链路通过" /tmp/demo.log
+          grep -qE "PASS +上位机落库" /tmp/demo.log
+          echo "studio recording verified"

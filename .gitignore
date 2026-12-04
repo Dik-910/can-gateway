@@ -8,6 +8,8 @@
 /.gateway.log
 /tools/__pycache__/
 /.system/
+# 全链路联调的临时文件（日志、SQLite）
+/.demo/
 # 掉线自愈脚本的临时文件
 /.reconnect_check.*
 # 诊断超时脚本的临时文件

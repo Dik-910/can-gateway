@@ -15,7 +15,7 @@ CPPFLAGS += -DGW_HAVE_MQTT
 LDLIBS   += -lpaho-mqtt3c
 endif
 
-.PHONY: all test clean sanitize
+.PHONY: all test clean sanitize demo
 
 all: gateway test
 
@@ -88,6 +88,9 @@ uplink-check: gateway
 # 跨仓库系统联调：can-node -> 本网关 -> MQTT
 # 前置：vcan0/vcan1 已建、broker 在跑、../can-node 已 make node
 .PHONY: system-check
+demo: gateway
+	$(PYTHON) tools/demo.py $(DEMO_ARGS)
+
 system-check: gateway
 	@if [ -z "$(HAVE_MQTT)" ]; then \
 	  echo "SKIP: Paho C not found (install libpaho-mqtt-dev)"; exit 0; fi

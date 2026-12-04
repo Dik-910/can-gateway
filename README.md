@@ -310,6 +310,7 @@ python3 can-node/tools/udsoncan_interop.py
 ```bash
 make test           # 单元测试，不依赖 CAN 接口
 make sanitize       # ASan + UBSan 构建并运行测试
+make demo           # 全链路：can-node -> 本网关 -> MQTT -> can-studio 落库
 make uplink-check   # MQTT 上行端到端（需要 vcan + broker）
 make system-check   # 跨仓库：can-node -> 本网关 -> MQTT（需要 ../can-node 已编译）
 make reconnect-check # 接口掉线自愈（需要 root + vcan0/vcan1）
@@ -323,6 +324,39 @@ make diag-check     # 诊断超时与重传（需要 root + vcan0/vcan1）
 | 上报帧能被 can-node 的 DBC 解开且字段合理 | 两端遵守同一份协议定义 |
 | UDS 读 VIN 经网关转发成功 | 转发不改写、不丢帧、不打乱 ISO-TP 帧序 |
 | **诊断期间周期数据上报的最长间隔 < 3 个窗口** | 诊断突发没有把采集卡死 |
+
+### 一键全链路
+
+`make demo` 把四个环节串起来，跑完给出逐项结果：
+
+```
+=== 全链路联调 ===
+can-gateway : /home/dikl/work/can-gateway
+can-node    : /home/dikl/work/can-node/node
+can-studio  : /home/dikl/work/can-studio
+
+--- 阶段 1/2：周期数据、诊断转发、并发采集 ---
+...
+Phase C: diagnostic burst + uplink
+  PASS  no long gap in 0x180 uplink
+  PASS  every 0x180 payload decodes
+
+--- 阶段 2/2：can-studio 落库 12s ---
+2 条消息 / 137 帧 / 2 个 ID
+
+=== 结果 ===
+  PASS  跨仓库功能     system_check.py
+  PASS  上位机落库     2 条消息 / 137 帧 / 2 个 ID
+
+全链路通过
+```
+
+阶段 1 复用 `tools/system_check.py`；阶段 2 启动节点与网关，用 can-studio 的
+`record` 订阅上行写入 SQLite，再检查库里的消息数、帧数与 ID 集合。
+`--skip-system` / `--skip-studio` 可单独跑其中一段。
+
+前置条件是 vcan 与 broker。脚本只检查并给出命令，不会自行 sudo；
+broker 未运行时若本机有 mosquitto 会自动拉起。
 
 系统拓扑、仓库边界与耦合点见 [docs/system.md](docs/system.md)。
 
