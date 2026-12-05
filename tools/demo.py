@@ -280,16 +280,16 @@ def bms_phase(a, studio, log):
         ok, detail = uds_unlock(studio, iface)
         checks.append(("安全解锁", ok, detail))
 
-        # 写阈值再回读。46000 mV 在允许区间内
-        r = uds_raw(studio, iface, "2E 0201 B3 B0")
+        # 阈值是 4 字节大端（mV），不是 2 字节 —— 写 2 字节会被拒绝（长度不符）
+        r = uds_raw(studio, iface, "2E 0201 00 00 B3 B0")     # 46000 mV
         checks.append(("写阈值被接受", len(r) >= 3 and r[0] == 0x6E, r.hex(" ")))
 
         r = uds_raw(studio, iface, "22 0201")
-        back = ((r[3] << 8) | r[4]) if len(r) >= 5 and r[0] == 0x62 else -1
+        back = int.from_bytes(r[3:7], "big") if len(r) >= 7 and r[0] == 0x62 else -1
         checks.append(("阈值回读一致", back == 46000, f"{back}mV"))
 
-        # 越界值必须被拒绝（否定响应）
-        r = uds_raw(studio, iface, "2E 0201 00 00")
+        # 越界值必须被拒绝（0 mV 超出 40–50 V 的允许区间）
+        r = uds_raw(studio, iface, "2E 0201 00 00 00 00")
         checks.append(("越界阈值被拒绝", len(r) >= 3 and r[0] == 0x7F and r[1] == 0x2E,
                        r.hex(" ")))
     finally:
