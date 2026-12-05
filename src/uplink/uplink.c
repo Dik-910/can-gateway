@@ -342,6 +342,8 @@ int uplink_start(uplink_t *u)
 
     u->started = 1;
 
+    /* 该分支只在没有 Paho 的构建里成立，当前构建定义了 GW_HAVE_MQTT */
+    /* cppcheck-suppress knownConditionTrueFalse */
     if (!uplink_available())
         log_warn("uplink: built without Paho, messages will be dropped");
 
