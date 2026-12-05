@@ -91,6 +91,10 @@ uplink-check: gateway
 demo: gateway
 	$(PYTHON) tools/demo.py $(DEMO_ARGS)
 
+# 只跑 BMS 诊断阶段：需要 ../bms-node 已编译、can-studio 可用
+demo-bms: gateway
+	$(PYTHON) tools/demo.py --skip-system --skip-studio --with-bms $(DEMO_ARGS)
+
 system-check: gateway
 	@if [ -z "$(HAVE_MQTT)" ]; then \
 	  echo "SKIP: Paho C not found (install libpaho-mqtt-dev)"; exit 0; fi

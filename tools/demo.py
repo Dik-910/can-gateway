@@ -13,6 +13,9 @@
      周期数据上云且能被 DBC 解开；UDS 经网关转发；诊断期间采集不中断
   2. 上位机落库
      启动节点与网关，can-studio 订阅上行写入 SQLite，检查库里的帧数与 ID
+  3. BMS 节点诊断（--with-bms）
+     启动 bms-node，用 can-studio 的独立实现发 UDS：
+     读 SOC / 接触器状态 / 母线电压 / 允许电流，写阈值后回读
 
 前置条件由脚本检查并给出具体命令，不会自动 sudo：
 
@@ -28,6 +31,8 @@ broker 未运行时，若本机有 mosquitto 则自动拉起，退出时关掉�
     make demo
     python3 tools/demo.py --seconds 15
     python3 tools/demo.py --skip-system          # 只验证落库
+    python3 tools/demo.py --with-bms             # 加上 BMS 诊断
+    python3 tools/demo.py --skip-system --skip-studio --with-bms   # 只跑 BMS 诊断
 """
 
 import argparse
@@ -169,6 +174,115 @@ def db_summary(path):
         con.close()
 
 
+
+def uds_raw(studio, iface, request, timeout=2.5):
+    """用 can-studio 的命令行发一条 UDS 请求，返回响应字节。
+
+    can-studio 的协议层是独立实现，不引用 bms-node 的任何代码 ——
+    这样验证的是协议符合性，而不是收发两侧同源。
+    """
+    cmd = [sys.executable, "cli.py", "raw", "-i", iface, "--p2", "100"] + request.split()
+    try:
+        out = subprocess.check_output([str(c) for c in cmd], cwd=str(studio),
+                                      stderr=subprocess.STDOUT, timeout=timeout + 3)
+    except subprocess.CalledProcessError as exc:
+        out = exc.output
+    except subprocess.TimeoutExpired:
+        return b""
+
+    text = out.decode(errors="replace").strip().splitlines()
+    if not text:
+        return b""
+    try:
+        return bytes(int(t, 16) for t in text[-1].split())
+    except ValueError:
+        return b""
+
+
+def bms_phase(a, studio, log):
+    """阶段 3：BMS 节点的诊断接口。返回 (state, detail)。"""
+    bms_dir = find_dir("bms-node", None)
+    node = find_bin("bms-node/node", a.bms_bin)
+    if node is None or not node.exists():
+        return FAIL, f"找不到 bms-node 的 node（{bms_dir or '未找到'}），先 make node"
+
+    iface = a.bms_if or a.node_if
+
+    # 参数区放 .demo 下，不污染仓库
+    WORK.mkdir(parents=True, exist_ok=True)
+    nvm = WORK / "bms_params.bin"
+    if nvm.exists():
+        nvm.unlink()
+
+    p = start([node, "--if", iface, "--seconds", str(a.bms_seconds),
+               "--nvm", str(nvm)], "bms", cwd=WORK)
+    checks = []
+    try:
+        time.sleep(0.5)
+        if p.poll() is not None:
+            return FAIL, "bms-node 启动即退出，见 .demo/bms.log"
+
+        # 接触器要先走完预充（约 0.7 s），轮询到 CLOSED 再继续
+        state = -1
+        for _ in range(20):
+            r = uds_raw(studio, iface, "22 0113")
+            if len(r) >= 4 and r[0] == 0x62:
+                state = r[3]
+                if state == 2:
+                    break
+            time.sleep(0.3)
+
+        checks.append(("接触器闭合", state == 2, f"state={state}"))
+        if state != 2:
+            return FAIL, f"接触器未闭合（state={state}），见 .demo/bms.log"
+
+        # 扩展会话后才能写参数
+        r = uds_raw(studio, iface, "10 03")
+        checks.append(("进入扩展会话", len(r) >= 2 and r[0] == 0x50 and r[1] == 0x03,
+                       r.hex(" ")))
+
+        # SOC：2 字节，千分比
+        r = uds_raw(studio, iface, "22 0104")
+        soc = ((r[3] << 8) | r[4]) if len(r) >= 5 and r[0] == 0x62 else -1
+        checks.append(("读 SOC", 100 <= soc <= 1000, f"{soc}‰"))
+
+        # 母线电压：接触器闭合时应等于包压
+        r = uds_raw(studio, iface, "22 0115")
+        bus = int.from_bytes(r[3:7], "big") if len(r) >= 7 and r[0] == 0x62 else -1
+        checks.append(("读母线电压", bus >= 35000, f"{bus}mV"))
+
+        # 允许充电电流：25℃ 无降额，应为 50 A
+        r = uds_raw(studio, iface, "22 0110")
+        lim = int.from_bytes(r[3:7], "big") if len(r) >= 7 and r[0] == 0x62 else -1
+        checks.append(("读允许充电电流", lim == 50000, f"{lim}mA"))
+
+        # 每条请求都是独立的进程，累计耗时可能超过 S3（5 s），
+        # 写之前重新进一次扩展会话，避免会话超时后写入被拒
+        uds_raw(studio, iface, "10 03")
+
+        # 写阈值再回读。46000 mV 在允许区间内
+        r = uds_raw(studio, iface, "2E 0201 B3 B0")
+        checks.append(("写阈值被接受", len(r) >= 3 and r[0] == 0x6E, r.hex(" ")))
+
+        r = uds_raw(studio, iface, "22 0201")
+        back = ((r[3] << 8) | r[4]) if len(r) >= 5 and r[0] == 0x62 else -1
+        checks.append(("阈值回读一致", back == 46000, f"{back}mV"))
+
+        # 越界值必须被拒绝（否定响应）
+        r = uds_raw(studio, iface, "2E 0201 00 00")
+        checks.append(("越界阈值被拒绝", len(r) >= 3 and r[0] == 0x7F and r[1] == 0x2E,
+                       r.hex(" ")))
+    finally:
+        stop(p)
+
+    bad = [c for c in checks if not c[1]]
+    if bad:
+        detail = "；".join(f"{name}={got}" for name, ok, got in bad)
+        return FAIL, detail
+
+    return PASS, "；".join(f"{name} {got}" for name, ok, got in checks)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--node-bin", default=None, help="can-node 的 node（默认自动查找）")
@@ -182,6 +296,10 @@ def main():
     ap.add_argument("--seconds", type=int, default=12, help="落库采集时长")
     ap.add_argument("--skip-system", action="store_true", help="跳过阶段 1")
     ap.add_argument("--skip-studio", action="store_true", help="跳过阶段 2")
+    ap.add_argument("--with-bms", action="store_true", help="加上阶段 3：BMS 节点诊断")
+    ap.add_argument("--bms-bin", default=None, help="bms-node 的 node（默认自动查找）")
+    ap.add_argument("--bms-if", default=None, help="BMS 节点所在接口（默认与 --node-if 相同）")
+    ap.add_argument("--bms-seconds", type=int, default=20, help="BMS 节点运行时长")
     a = ap.parse_args()
 
     node_dir = find_dir("can-node", None)
@@ -213,20 +331,25 @@ def main():
         log(listing)
         return 2
 
-    if node is None or not node.exists():
+    # 只跑 BMS 诊断时不需要节点与网关，也不需要用 broker
+    need_node = not (a.skip_system and a.skip_studio)
+
+    if need_node and (node is None or not node.exists()):
         log("找不到 can-node 的 node 可执行文件。先编译：")
         log(f"  cd {node_dir or '../can-node'} && make node")
         return 2
 
-    if not gw.exists():
+    if need_node and not gw.exists():
         log(f"找不到网关可执行文件 {gw}，先 make。")
         return 2
 
-    broker = ensure_broker(a.broker_port)
-    if broker is False:
-        log(f"127.0.0.1:{a.broker_port} 上没有 broker，且本机没有 mosquitto。")
-        log("  安装：sudo apt install mosquitto")
-        return 2
+    broker = None
+    if need_node:
+        broker = ensure_broker(a.broker_port)
+        if broker is False:
+            log(f"127.0.0.1:{a.broker_port} 上没有 broker，且本机没有 mosquitto。")
+            log("  安装：sudo apt install mosquitto")
+            return 2
 
     results = []
 
@@ -235,7 +358,7 @@ def main():
         if a.skip_system:
             results.append(("跨仓库功能", SKIP, "已跳过"))
         else:
-            log("--- 阶段 1/2：周期数据、诊断转发、并发采集 ---")
+            log("--- 阶段 1/3：周期数据、诊断转发、并发采集 ---")
             cmd = [sys.executable, str(ROOT / "tools" / "system_check.py"),
                    "--node-bin", str(node), "--gateway", str(gw),
                    "--node-if", a.node_if, "--tester-if", a.tester_if]
@@ -253,7 +376,7 @@ def main():
             results.append(("上位机落库", FAIL, "找不到 can-studio（用 --studio-dir 指定）"))
         else:
             log()
-            log(f"--- 阶段 2/2：can-studio 落库 {a.seconds}s ---")
+            log(f"--- 阶段 2/3：can-studio 落库 {a.seconds}s ---")
             db = WORK / "gateway.db"
             if db.exists():
                 db.unlink()
@@ -291,6 +414,19 @@ def main():
                 stop(rec_p)
                 stop(gw_p)
                 stop(node_p)
+        # ---------- 阶段 3：BMS 节点诊断 ----------
+        if a.with_bms:
+            log()
+            log("--- 阶段 3/3：BMS 节点诊断 ---")
+            if studio is None:
+                results.append(("BMS 诊断", FAIL, "找不到 can-studio（用 --studio-dir 指定）"))
+            else:
+                state, detail = bms_phase(a, studio, log)
+                results.append(("BMS 诊断", state, detail))
+                log(detail)
+        else:
+            results.append(("BMS 诊断", SKIP, "未指定 --with-bms"))
+
     finally:
         if isinstance(broker, subprocess.Popen):
             stop(broker)

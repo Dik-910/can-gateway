@@ -124,3 +124,17 @@ jobs:
           grep -q "全链路通过" /tmp/demo.log
           grep -qE "PASS +上位机落库" /tmp/demo.log
           echo "studio recording verified"
+
+      # BMS 节点：用 can-studio 的独立实现发 UDS，验证读值与写参数的回读
+      - name: BMS node diagnostics
+        run: |
+          git clone --depth 1 https://github.com/Dik-910/bms-node.git bms-node
+          make -C bms-node node
+
+          make demo-bms DEMO_ARGS="--bms-bin bms-node/node --studio-dir can-studio" \
+            | tee /tmp/demo_bms.log
+
+          grep -q "BMS 诊断通过\|全链路通过" /tmp/demo_bms.log
+          grep -qE "PASS +BMS 诊断" /tmp/demo_bms.log
+          grep -E "接触器闭合|读 SOC|阈值回读" /tmp/demo_bms.log | head -3
+          echo "bms diagnostics verified"
