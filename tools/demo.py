@@ -199,6 +199,28 @@ def uds_raw(studio, iface, request, timeout=2.5):
         return b""
 
 
+
+def uds_unlock(studio, iface):
+    """27 01 取种子 -> 算密钥 -> 27 02。返回 (是否通过, 描述)。"""
+    r = uds_raw(studio, iface, "27 01")
+    if len(r) < 6 or r[0] != 0x67 or r[1] != 0x01:
+        return False, "取种子失败 " + r.hex(" ")
+
+    seed = int.from_bytes(r[2:6], "big")
+
+    # 与 ECU 约定的算法。bms-node 的默认实现与 can-studio 客户端的默认值相同；
+    # 真实项目里这套算法由主机厂定义，换 ECU 时两边一起换。
+    key = ((seed ^ 0x5A5A5A5A) + 0x12345678) & 0xFFFFFFFF
+    req = "27 02 %02X %02X %02X %02X" % ((key >> 24) & 0xFF, (key >> 16) & 0xFF,
+                                          (key >> 8) & 0xFF, key & 0xFF)
+
+    r = uds_raw(studio, iface, req)
+    if len(r) < 2 or r[0] != 0x67 or r[1] != 0x02:
+        return False, "发送密钥被拒 " + r.hex(" ")
+
+    return True, "seed 0x%08X" % seed
+
+
 def bms_phase(a, studio, log):
     """阶段 3：BMS 节点的诊断接口。返回 (state, detail)。"""
     bms_dir = find_dir("bms-node", None)
@@ -236,29 +258,27 @@ def bms_phase(a, studio, log):
         if state != 2:
             return FAIL, f"接触器未闭合（state={state}），见 .demo/bms.log"
 
-        # 扩展会话后才能写参数
-        r = uds_raw(studio, iface, "10 03")
-        checks.append(("进入扩展会话", len(r) >= 2 and r[0] == 0x50 and r[1] == 0x03,
-                       r.hex(" ")))
-
-        # SOC：2 字节，千分比
+        # 只读的 DID 不需要解锁，先全部读完
         r = uds_raw(studio, iface, "22 0104")
         soc = ((r[3] << 8) | r[4]) if len(r) >= 5 and r[0] == 0x62 else -1
         checks.append(("读 SOC", 100 <= soc <= 1000, f"{soc}‰"))
 
-        # 母线电压：接触器闭合时应等于包压
         r = uds_raw(studio, iface, "22 0115")
         bus = int.from_bytes(r[3:7], "big") if len(r) >= 7 and r[0] == 0x62 else -1
         checks.append(("读母线电压", bus >= 35000, f"{bus}mV"))
 
-        # 允许充电电流：25℃ 无降额，应为 50 A
         r = uds_raw(studio, iface, "22 0110")
         lim = int.from_bytes(r[3:7], "big") if len(r) >= 7 and r[0] == 0x62 else -1
         checks.append(("读允许充电电流", lim == 50000, f"{lim}mA"))
 
-        # 每条请求都是独立的进程，累计耗时可能超过 S3（5 s），
-        # 写之前重新进一次扩展会话，避免会话超时后写入被拒
-        uds_raw(studio, iface, "10 03")
+        # 写入要扩展会话 + 安全解锁。顺序不能反：切会话会把已解锁状态清零，
+        # 所以必须先进会话、再解锁，然后立刻写（S3 只有 5 s）。
+        r = uds_raw(studio, iface, "10 03")
+        checks.append(("进入扩展会话", len(r) >= 2 and r[0] == 0x50 and r[1] == 0x03,
+                       r.hex(" ")))
+
+        ok, detail = uds_unlock(studio, iface)
+        checks.append(("安全解锁", ok, detail))
 
         # 写阈值再回读。46000 mV 在允许区间内
         r = uds_raw(studio, iface, "2E 0201 B3 B0")
