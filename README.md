@@ -1,6 +1,6 @@
 # can-gateway
 
-> 本仓库是[工商业储能电池簇监控系统](https://github.com/Dik-910/battery-monitoring-system)的网关层。
+> 本仓库是[工商业储能电池簇监控系统](https://github.com/Dik-910/energy-storage-bms)的网关层。
 
 ![ci](https://github.com/Dik-910/can-gateway/actions/workflows/ci.yml/badge.svg)
 
