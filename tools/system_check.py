@@ -363,24 +363,25 @@ def main():
         print("\nCollection survives diagnostic burst")
         # 用 0x180 测连续性，不用 0x181。
         #
-        # 0x180 的 UptimeS 每 100ms 变一次，所以每个窗口都必然上报，
-        # 间隔稳定在一个窗口 —— 任何卡顿都会立刻显现。
-        # 0x181 的数据恒定，本来就要靠 force 间隔才上报（本例 2 秒），
-        # 拿它算间隔会把「正常的 force 周期」误判成「被卡住了」。
+        # 0x180 带 UptimeS，该字段按秒递增；聚合器「数据变了才导出」，
+        # 所以上行节奏被这个字段拉成约 1 s 一条，每条 n 累计约 10 帧。
+        # 正常间隔就是两个窗口，上限取三个窗口（1.5 s）。
+        # 0x181 的数据恒定，只能靠 force 间隔上报（本例 2 s），
+        # 拿它算间隔会把正常的 force 周期误判成卡顿。
         rx_180 = sorted(m.get("_rx", 0.0) for m in by_id.get(0x180, []))
 
         if len(rx_180) >= 2:
             gaps_ms = [(b - a) * 1000.0 for a, b in zip(rx_180, rx_180[1:])]
             worst = max(gaps_ms)
 
-            # 一个窗口一条；允许偶尔错过一个窗口，超过 3 个说明真的被卡住了
+            # 正常两个窗口一条；允许错过一个窗口，三个窗口还没到就说明被卡住了
             limit = a.window * 3
             check(worst <= limit,
                   "no long gap in 0x180 uplink",
                   f"worst gap {worst:.0f} ms, limit {limit} ms")
         else:
-            check(False, "not enough 0x181 samples to judge continuity",
-                  f"{len(ts_181)} samples")
+            check(False, "not enough 0x180 samples to judge continuity",
+                  f"{len(rx_180)} samples")
 
         # 诊断前后都要有数据，不能是「诊断一来就停了」
         n_before = sum(1 for m in before if m.get("id") == "0x181")
