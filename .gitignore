@@ -14,3 +14,8 @@
 /.reconnect_check.*
 # 诊断超时脚本的临时文件
 /.diag_timeout_check.*
+
+*.gcda
+*.gcno
+*.gcov
+.node-nvm.bin

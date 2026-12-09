@@ -15,7 +15,7 @@ CPPFLAGS += -DGW_HAVE_MQTT
 LDLIBS   += -lpaho-mqtt3c
 endif
 
-.PHONY: all test clean sanitize lint demo
+.PHONY: coverage all test clean sanitize lint demo
 
 all: gateway test
 
@@ -125,3 +125,10 @@ lint:
 
 clean:
 	$(RM) $(TESTS) gateway
+
+# 覆盖率：重建带 --coverage，跑完用例按源码行求并集（见 tools/coverage.py）
+coverage:
+	@$(MAKE) clean >/dev/null
+	@/usr/bin/python3 -c "import glob, os; [os.remove(p) for p in glob.glob('test/*.gcda') + glob.glob('test/*.gcno')]"
+	@$(MAKE) test CFLAGS="$(CFLAGS) --coverage" >/dev/null
+	@/usr/bin/python3 tools/coverage.py
